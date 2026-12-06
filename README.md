@@ -380,7 +380,7 @@ npm test
 ### Coverage Summary
 
 <!-- coverage:start -->
-![Backend Tests](https://img.shields.io/badge/Backend_Tests-1339-blue)
+![Backend Tests](https://img.shields.io/badge/Backend_Tests-1352-blue)
 ![Frontend Tests](https://img.shields.io/badge/Frontend_Tests-1923-blue)
 ![Core Coverage](https://img.shields.io/badge/Core_Coverage-98%25-brightgreen)
 ![API Coverage](https://img.shields.io/badge/API_Coverage-100%25-brightgreen)
