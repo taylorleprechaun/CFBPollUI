@@ -153,6 +153,21 @@ public class AdminModuleTests
     }
 
     [Fact]
+    public async Task AddNewPredictionGamesAsync_SubmittedGame_SetsGameIDFromScheduleGame()
+    {
+        SetUpNewGamesWeek([new() { AwayTeam = "Team C", GameID = 402, HomeTeam = "Team D", SeasonType = "postseason", StartDate = new DateTime(2026, 12, 27, 20, 0, 0, DateTimeKind.Utc), Week = 1 }]);
+        PredictionsResult? saved = null;
+        _mockPredictionsModule.Setup(x => x.UpdatePredictionsAsync(It.IsAny<PredictionsResult>()))
+            .Callback<PredictionsResult>(p => saved = p)
+            .ReturnsAsync(true);
+
+        await _adminModule.AddNewPredictionGamesAsync(2026, 15, [NewGamePrediction("Team C", "Team D")]);
+
+        Assert.NotNull(saved);
+        Assert.Equal(402, saved.Predictions[1].GameID);
+    }
+
+    [Fact]
     public async Task AddNewPredictionGamesAsync_SubmittedGames_AppendsThemAsSentWithoutRefreshingDataOrRunningTheModel()
     {
         var kickoff = new DateTime(2026, 12, 27, 20, 0, 0, DateTimeKind.Utc);
@@ -647,6 +662,41 @@ public class AdminModuleTests
         var graded = Assert.Single(result.Predictions);
         Assert.Equal(30, graded.ActualHomeScore);
         Assert.Equal(20, graded.ActualAwayScore);
+    }
+
+    [Fact]
+    public async Task CalculateExperimentalPredictionsAsync_HomeAwaySwappedInResults_GradesInPredictionOrder()
+    {
+        var fbsTeams = new Dictionary<string, TeamInfo>
+        {
+            ["Team A"] = new(),
+            ["Team B"] = new()
+        };
+        var seasonData = new SeasonData { Season = 2024, Week = 5, Teams = fbsTeams };
+        var ratings = new Dictionary<string, RatingDetails>();
+        var schedule = new List<ScheduleGame>
+        {
+            new() { AwayTeam = "Team B", GameID = 601, HomeTeam = "Team A", SeasonType = "regular", Week = 6 }
+        };
+        var completedGames = new List<Game>
+        {
+            new() { AwayPoints = 24, AwayTeam = "Team A", GameID = 601, HomePoints = 14, HomeTeam = "Team B", SeasonType = "regular", Week = 6 }
+        };
+
+        _mockDataService.Setup(x => x.GetSeasonDataAsync(2024, 5)).ReturnsAsync(seasonData);
+        _mockRatingModule.Setup(x => x.RateTeamsAsync(seasonData)).ReturnsAsync(ratings);
+        _mockDataService.Setup(x => x.GetFullSeasonScheduleAsync(2024)).ReturnsAsync(schedule);
+        _mockDataService.Setup(x => x.GetGamesAsync(2024, "regular")).ReturnsAsync(completedGames);
+        _mockPredictionCalculatorModule
+            .Setup(x => x.GeneratePredictionsAsync(seasonData, ratings, It.IsAny<IEnumerable<ScheduleGame>>(), It.IsAny<IEnumerable<BettingLine>>()))
+            .ReturnsAsync(new List<GamePrediction> { new() { AwayTeam = "Team B", HomeTeam = "Team A", PredictedWinner = "Team A" } });
+
+        var result = await _adminModule.CalculateExperimentalPredictionsAsync(2024, 5, RatingAlgorithmVersion.V1);
+
+        var graded = Assert.Single(result.Predictions);
+        Assert.Equal(24, graded.ActualHomeScore);
+        Assert.Equal(14, graded.ActualAwayScore);
+        Assert.Equal(PredictionGradeStatus.Correct, graded.WinnerGrade);
     }
 
     [Fact]
@@ -1331,6 +1381,38 @@ public class AdminModuleTests
         await _adminModule.CalculatePredictionsAsync(2024, 5);
 
         _mockDataService.Verify(x => x.GetBettingLinesAsync(2024, 6), Times.Once);
+    }
+
+    [Fact]
+    public async Task CalculatePredictionsAsync_SetsGameIDFromScheduleGame()
+    {
+        var fbsTeams = new Dictionary<string, TeamInfo>
+        {
+            ["Team A"] = new(),
+            ["Team B"] = new()
+        };
+        var seasonData = new SeasonData { Season = 2024, Week = 5, Teams = fbsTeams };
+        var ratings = new Dictionary<string, RatingDetails>();
+        var schedule = new List<ScheduleGame>
+        {
+            new() { AwayTeam = "Team B", GameID = 401, HomeTeam = "Team A", SeasonType = "regular", Week = 6 }
+        };
+        PredictionsResult? saved = null;
+
+        _mockDataService.Setup(x => x.GetSeasonDataAsync(2024, 5)).ReturnsAsync(seasonData);
+        _mockRatingModule.Setup(x => x.RateTeamsAsync(seasonData)).ReturnsAsync(ratings);
+        _mockDataService.Setup(x => x.GetFullSeasonScheduleAsync(2024)).ReturnsAsync(schedule);
+        _mockPredictionCalculatorModule
+            .Setup(x => x.GeneratePredictionsAsync(seasonData, ratings, It.IsAny<IEnumerable<ScheduleGame>>(), It.IsAny<IEnumerable<BettingLine>>()))
+            .ReturnsAsync(new List<GamePrediction> { new() { AwayTeam = "Team B", HomeTeam = "Team A", PredictedWinner = "Team A" } });
+        _mockPredictionsModule.Setup(x => x.SaveAsync(It.IsAny<PredictionsResult>()))
+            .Callback<PredictionsResult>(p => saved = p)
+            .ReturnsAsync(true);
+
+        await _adminModule.CalculatePredictionsAsync(2024, 5);
+
+        Assert.NotNull(saved);
+        Assert.Equal(401, Assert.Single(saved.Predictions).GameID);
     }
 
     [Fact]

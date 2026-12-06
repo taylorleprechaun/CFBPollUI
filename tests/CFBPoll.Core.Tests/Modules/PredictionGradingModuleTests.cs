@@ -74,6 +74,27 @@ public class PredictionGradingModuleTests
     }
 
     [Fact]
+    public async Task GradeAsync_HomeAwaySwappedAfterPrediction_GradesInPredictionOrder()
+    {
+        SetupRegularSeasonWeek(2024, 5,
+            BuildPrediction(homeTeam: "Team A", awayTeam: "Team B", predictedWinner: "Team A", mySpreadPick: "Team A", myOverUnderPick: "Over", bettingSpread: -3.5, bettingOverUnder: 45.5),
+            BuildGame("Team B", "Team A", homePoints: 10, awayPoints: 28));
+
+        var result = await _module.GradeAsync(2024, 5);
+
+        Assert.Equal(0, result!.UnmatchedGameCount);
+        var graded = Assert.Single(result.Predictions.Predictions);
+        Assert.Equal(28, graded.ActualHomeScore);
+        Assert.Equal(10, graded.ActualAwayScore);
+        Assert.Equal("Team A", graded.ActualWinner);
+        Assert.Equal(PredictionGradeStatus.Correct, graded.WinnerGrade);
+        Assert.Equal("Team A", graded.ActualSpreadCoveringTeam);
+        Assert.Equal(PredictionGradeStatus.Correct, graded.SpreadGrade);
+        Assert.Equal("Under", graded.ActualOverUnderResult);
+        Assert.Equal(PredictionGradeStatus.Incorrect, graded.OverUnderGrade);
+    }
+
+    [Fact]
     public async Task GradeAsync_MixedCompletedAndInProgressGames_GradesOnlyCompletedGames()
     {
         var stored = new PredictionsResult
