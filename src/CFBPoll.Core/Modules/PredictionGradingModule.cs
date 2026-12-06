@@ -35,22 +35,19 @@ public class PredictionGradingModule : IPredictionGradingModule
         if (!isPostseason)
             completedGames = completedGames.Where(g => g.Week == gameWeek);
 
-        var resultsByGame = completedGames
-            .Where(g => g.Completed && g.HomeTeam is not null && g.AwayTeam is not null && g.HomePoints.HasValue && g.AwayPoints.HasValue)
-            .GroupBy(g => PredictionGrader.BuildMatchKey(g.HomeTeam!, g.AwayTeam!))
-            .ToDictionary(g => g.Key, g => g.First());
+        var matcher = new PredictionResultMatcher(completedGames.Where(g => g.Completed));
 
         var unmatchedCount = 0;
 
         foreach (var prediction in stored.Predictions)
         {
-            if (!resultsByGame.TryGetValue(PredictionGrader.BuildMatchKey(prediction.HomeTeam, prediction.AwayTeam), out var game))
+            if (matcher.FindFinalScore(prediction) is not { } finalScore)
             {
                 unmatchedCount++;
                 continue;
             }
 
-            PredictionGrader.Grade(prediction, game.HomePoints!.Value, game.AwayPoints!.Value);
+            PredictionGrader.Grade(prediction, finalScore.HomeScore, finalScore.AwayScore);
         }
 
         var gradedResult = new PredictionsResult

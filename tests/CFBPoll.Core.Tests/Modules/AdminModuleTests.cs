@@ -665,6 +665,41 @@ public class AdminModuleTests
     }
 
     [Fact]
+    public async Task CalculateExperimentalPredictionsAsync_HomeAwaySwappedInResults_GradesInPredictionOrder()
+    {
+        var fbsTeams = new Dictionary<string, TeamInfo>
+        {
+            ["Team A"] = new(),
+            ["Team B"] = new()
+        };
+        var seasonData = new SeasonData { Season = 2024, Week = 5, Teams = fbsTeams };
+        var ratings = new Dictionary<string, RatingDetails>();
+        var schedule = new List<ScheduleGame>
+        {
+            new() { AwayTeam = "Team B", GameID = 601, HomeTeam = "Team A", SeasonType = "regular", Week = 6 }
+        };
+        var completedGames = new List<Game>
+        {
+            new() { AwayPoints = 24, AwayTeam = "Team A", GameID = 601, HomePoints = 14, HomeTeam = "Team B", SeasonType = "regular", Week = 6 }
+        };
+
+        _mockDataService.Setup(x => x.GetSeasonDataAsync(2024, 5)).ReturnsAsync(seasonData);
+        _mockRatingModule.Setup(x => x.RateTeamsAsync(seasonData)).ReturnsAsync(ratings);
+        _mockDataService.Setup(x => x.GetFullSeasonScheduleAsync(2024)).ReturnsAsync(schedule);
+        _mockDataService.Setup(x => x.GetGamesAsync(2024, "regular")).ReturnsAsync(completedGames);
+        _mockPredictionCalculatorModule
+            .Setup(x => x.GeneratePredictionsAsync(seasonData, ratings, It.IsAny<IEnumerable<ScheduleGame>>(), It.IsAny<IEnumerable<BettingLine>>()))
+            .ReturnsAsync(new List<GamePrediction> { new() { AwayTeam = "Team B", HomeTeam = "Team A", PredictedWinner = "Team A" } });
+
+        var result = await _adminModule.CalculateExperimentalPredictionsAsync(2024, 5, RatingAlgorithmVersion.V1);
+
+        var graded = Assert.Single(result.Predictions);
+        Assert.Equal(24, graded.ActualHomeScore);
+        Assert.Equal(14, graded.ActualAwayScore);
+        Assert.Equal(PredictionGradeStatus.Correct, graded.WinnerGrade);
+    }
+
+    [Fact]
     public async Task CalculateExperimentalPredictionsAsync_NeverPersistsAnything()
     {
         var seasonData = new SeasonData { Season = 2024, Week = 5, Teams = new Dictionary<string, TeamInfo>() };

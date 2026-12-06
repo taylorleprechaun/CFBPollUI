@@ -295,15 +295,12 @@ public class AdminModule : IAdminModule
             .ConfigureAwait(false);
         var predictions = gamePredictions.ToList();
 
-        var resultsByGame = completedGames
-            .Where(g => g.HomeTeam is not null && g.AwayTeam is not null && g.HomePoints.HasValue && g.AwayPoints.HasValue)
-            .GroupBy(g => PredictionGrader.BuildMatchKey(g.HomeTeam!, g.AwayTeam!))
-            .ToDictionary(g => g.Key, g => g.First());
+        var matcher = new PredictionResultMatcher(completedGames);
 
         foreach (var prediction in predictions)
         {
-            if (resultsByGame.TryGetValue(PredictionGrader.BuildMatchKey(prediction.HomeTeam, prediction.AwayTeam), out var game))
-                PredictionGrader.Grade(prediction, game.HomePoints!.Value, game.AwayPoints!.Value);
+            if (matcher.FindFinalScore(prediction) is { } finalScore)
+                PredictionGrader.Grade(prediction, finalScore.HomeScore, finalScore.AwayScore);
         }
 
         return new ExperimentalPredictionsResult
