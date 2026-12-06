@@ -88,15 +88,24 @@ public class AdminModule : IAdminModule
         if (outcome != NewPredictionGamesOutcome.Success || stored is null)
             return new AddNewPredictionGamesResult { Outcome = outcome };
 
-        var eligibleKeys = newGames
-            .SelectMany(g => new[] { PredictionGrader.BuildMatchKey(g.HomeTeam!, g.AwayTeam!), PredictionGrader.BuildMatchKey(g.AwayTeam!, g.HomeTeam!) })
-            .ToHashSet();
+        var gameIDsByKey = newGames
+            .SelectMany(g => new[]
+            {
+                (Key: PredictionGrader.BuildMatchKey(g.HomeTeam!, g.AwayTeam!), g.GameID),
+                (Key: PredictionGrader.BuildMatchKey(g.AwayTeam!, g.HomeTeam!), g.GameID)
+            })
+            .DistinctBy(e => e.Key)
+            .ToDictionary(e => e.Key, e => e.GameID);
         var gamesToAdd = games
-            .Where(g => g.BettingSpread.HasValue && eligibleKeys.Contains(PredictionGrader.BuildMatchKey(g.HomeTeam, g.AwayTeam)))
+            .Where(g => g.BettingSpread.HasValue && gameIDsByKey.ContainsKey(PredictionGrader.BuildMatchKey(g.HomeTeam, g.AwayTeam)))
             .DistinctBy(g => PredictionGrader.BuildMatchKey(g.HomeTeam, g.AwayTeam))
             .ToList();
         if (gamesToAdd.Count == 0)
             return new AddNewPredictionGamesResult { Outcome = NewPredictionGamesOutcome.NoneEligible };
+
+        // The admin's preview round-trips through a DTO that has no GameID, so it is set again from the schedule.
+        foreach (var game in gamesToAdd)
+            game.GameID = gameIDsByKey[PredictionGrader.BuildMatchKey(game.HomeTeam, game.AwayTeam)];
 
         var updated = new PredictionsResult
         {
@@ -849,6 +858,27 @@ public class AdminModule : IAdminModule
     }
 
     /// <summary>
+    /// Sets each prediction's GameID from the schedule game it was generated for, so grading can still find
+    /// the game if CFBD later swaps which team is home. A prediction that already has a GameID keeps it.
+    /// </summary>
+    private List<GamePrediction> AssignGameIDs(IEnumerable<GamePrediction> predictions, IEnumerable<ScheduleGame> games)
+    {
+        var gameIDsByKey = games
+            .Where(g => g.GameID.HasValue && g.HomeTeam is not null && g.AwayTeam is not null)
+            .GroupBy(g => PredictionGrader.BuildMatchKey(g.HomeTeam!, g.AwayTeam!))
+            .ToDictionary(g => g.Key, g => g.First().GameID!.Value);
+
+        var predictionList = predictions.ToList();
+        foreach (var prediction in predictionList.Where(p => !p.GameID.HasValue))
+        {
+            if (gameIDsByKey.TryGetValue(PredictionGrader.BuildMatchKey(prediction.HomeTeam, prediction.AwayTeam), out var gameID))
+                prediction.GameID = gameID;
+        }
+
+        return predictionList;
+    }
+
+    /// <summary>
     /// The values each of the season's earlier prediction weeks was generated with: its saved snapshot's
     /// applied values (the defaults for a snapshot generated before calibration existed), or the values that
     /// would apply to it now when it has no snapshot.
@@ -1101,11 +1131,11 @@ public class AdminModule : IAdminModule
     private async Task<(IEnumerable<GamePrediction> Predictions, IReadOnlyDictionary<string, double>? AppliedCalibration)> GeneratePredictionsWithCalibrationAsync(IPredictionCalculatorModule calculator, Func<IReadOnlyList<PredictionCalibrationParameter>, Task<IReadOnlyDictionary<string, double>>> resolveCalibration, SeasonData seasonData, IDictionary<string, RatingDetails> ratings, IEnumerable<ScheduleGame> games, IEnumerable<BettingLine> bettingLines)
     {
         if (calculator is not ICalibratedPredictionCalculator calibratedCalculator)
-            return (await calculator.GeneratePredictionsAsync(seasonData, ratings, games, bettingLines).ConfigureAwait(false), null);
+            return (AssignGameIDs(await calculator.GeneratePredictionsAsync(seasonData, ratings, games, bettingLines).ConfigureAwait(false), games), null);
 
         var calibration = await resolveCalibration(calibratedCalculator.CalibrationParameters).ConfigureAwait(false);
         var predictions = await calibratedCalculator.GeneratePredictionsAsync(seasonData, ratings, games, bettingLines, calibration).ConfigureAwait(false);
-        return (predictions, calibration);
+        return (AssignGameIDs(predictions, games), calibration);
     }
 
     /// <summary>
